@@ -1,6 +1,6 @@
 {
   "name": "paperclip-plugin-gateway-budget",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "Paperclip plugin for gateway status, failover chain, budget limits, and agent daily caps.",
   "type": "module",
   "license": "MIT",

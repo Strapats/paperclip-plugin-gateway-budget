@@ -29,3 +29,7 @@ Install this folder as a local Paperclip plugin and enable it. A **Gateway Budge
 ## License
 
 MIT
+
+## LLM / automation configuration
+
+See [LLM_SETUP.md](LLM_SETUP.md) for machine-friendly API endpoints, payload examples, and rules. The plugin settings page also has a “Configure with an LLM” card that copies a ready-made prompt including current configuration.

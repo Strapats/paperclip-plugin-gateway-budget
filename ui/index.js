@@ -1173,6 +1173,108 @@ export function GatewayBudgetWidget({ context }) {
   return h(GatewayCorePanel, { context, compact: true });
 }
 
+async function copyTextToClipboard(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.style.position = "fixed";
+      area.style.left = "-9999px";
+      document.body.appendChild(area);
+      area.select();
+      const ok = document.execCommand("copy");
+      area.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+}
+
+function GatewayLlmCard({ context }) {
+  const companyId = context?.companyId ?? null;
+  const status = usePluginData("gatewayStatus", { companyId });
+  const settingsQuery = usePluginData("gatewaySettings", { companyId });
+  const [copied, setCopied] = useState(false);
+  const origin = typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:3101";
+  const settings = settingsQuery.data?.settings || null;
+  const limits = status.data?.budget?.limits || status.data?.health?.budgetLimits || null;
+  const prompt = [
+    "You are configuring the Paperclip Gateway Budget & AI Status plugin for company " + companyId + ".",
+    "Base URL: " + origin,
+    "",
+    "GOAL",
+    "Maintain the local AI gateway provider order, model mappings, spending limits, cooldowns, and per-agent daily limits. Read current state before writing.",
+    "",
+    "READ CURRENT STATE",
+    "- Gateway status, usage, recent events: POST " + origin + "/api/plugins/gateway-budget-dashboard/data/gatewayStatus",
+    '  Body: {"companyId":"' + companyId + '"}',
+    "- Gateway settings: POST " + origin + "/api/plugins/gateway-budget-dashboard/data/gatewaySettings",
+    "- Plugin guide: POST " + origin + "/api/plugins/gateway-budget-dashboard/data/llmGuide",
+    "- Agents: GET " + origin + "/api/companies/" + companyId + "/agents",
+    "",
+    "WRITE",
+    "- Save provider/advanced settings: POST " + origin + "/api/plugins/gateway-budget-dashboard/actions/saveGatewaySettings",
+    '  Body: {"companyId":"' + companyId + '","params":{"settings":{...full settings object from gatewaySettings...}}}',
+    "- Save budget limits: POST " + origin + "/api/plugins/gateway-budget-dashboard/actions/saveGatewayBudget",
+    '  Body: {"companyId":"' + companyId + '","params":{"limits":{"dailyRequests":750,"monthlyRequests":10000,"dailyTokens":15000000,"monthlyTokens":150000000,"openrouterDailyUsd":2,"openrouterMonthlyUsd":15}}}',
+    "- Clear cooldown(s): POST " + origin + "/api/plugins/gateway-budget-dashboard/actions/clearGatewayCooldown",
+    '  Body: {"companyId":"' + companyId + '","params":{"provider":"deepseek"}} (omit provider to clear all)',
+    "- Reset usage counters: POST " + origin + "/api/plugins/gateway-budget-dashboard/actions/resetGatewayBudget",
+    '  Body: {"companyId":"' + companyId + '","params":{"scope":"day"}} (scope: day | month | all)',
+    "- Update agent daily limits: PATCH " + origin + "/api/agents/<agentId>",
+    '  Body: {"runtimeConfig":{...existing runtimeConfig..., "heartbeat":{...existing heartbeat..., "maxDailyRuns":120,"maxDailyCostCents":400}}}',
+    "",
+    "SETTINGS SHAPE",
+    "- providerOrder: ordered array of provider names (first = tried first)",
+    "- disabledProviders: array of provider names to skip",
+    "- cooldownSeconds: { rateLimit, authError, serverError, networkError } in seconds (0 disables skipping)",
+    "- upstreamTimeoutMs: 1000..600000",
+    "- logPath: gateway event log path (string)",
+    "- modelRules: { <providerName>: { fallback: '<model>', rules: [{ contains: '<substring>', target: '<model>' }] } }",
+    "- customProviders: [{ name, chatCompletionsUrl, apiKeyEnv }] (API key itself stays in gateway.env)",
+    "",
+    "BUDGET LIMIT KEYS",
+    "- dailyRequests, monthlyRequests, dailyTokens, monthlyTokens, openrouterDailyUsd, openrouterMonthlyUsd",
+    "",
+    "RULES",
+    "- saveGatewaySettings replaces the whole settings object: read gatewaySettings first, modify only what is needed, then send all fields back.",
+    "- Never put API keys or secrets into settings. Custom provider apiKeyEnv names an environment variable in gateway.env; the gateway must be restarted after changing gateway.env.",
+    "- Preserve every field you were not asked to change, including modelRules and customProviders.",
+    "- When updating agent heartbeat limits, preserve runtimeConfig.aiConnection and all other runtimeConfig fields.",
+    "- Provider order must include every existing provider exactly once. Built-in providers and customProviders may be reordered or disabled.",
+    "- Prefer clear, minimal changes and report what you changed.",
+    "",
+    "CURRENT SETTINGS",
+    JSON.stringify(settings, null, 2),
+    "",
+    "CURRENT BUDGET LIMITS",
+    JSON.stringify(limits, null, 2),
+    "",
+    "CURRENT PROVIDER STATUS",
+    JSON.stringify(status.data?.health?.providers || [], null, 2),
+  ].join("\n");
+
+  async function onCopy() {
+    const ok = await copyTextToClipboard(prompt);
+    setCopied(ok);
+    if (ok) setTimeout(() => setCopied(false), 2500);
+  }
+
+  return h("details", { style: box },
+    h("summary", { style: { cursor: "pointer", fontWeight: 600, fontSize: 13 } }, "Configure with an LLM — copy ready-made instructions"),
+    h("div", { style: { ...muted, marginTop: 6 } }, "Give this prompt to an LLM agent. It contains API endpoints, rules, and your current gateway configuration."),
+    h("div", { style: { display: "flex", gap: 8, alignItems: "center", marginTop: 8 } },
+      h("button", { type: "button", style: buttonStyle, onClick: onCopy }, copied ? "Copied ✓" : "Copy LLM instructions"),
+      h("span", { style: muted }, "Works with the same browser session or an API token.")
+    ),
+    h("pre", { style: { ...mono, whiteSpace: "pre-wrap", marginTop: 10, padding: 10, border: "1px solid var(--border, #e4e4e7)", borderRadius: 6, maxHeight: 260, overflow: "auto", background: "var(--background, transparent)" } }, prompt)
+  );
+}
+
 export function GatewaySettingsPage({ context }) {
   const companyId = context?.companyId ?? null;
   const [view, setView] = useState(() => {
@@ -1198,6 +1300,7 @@ export function GatewaySettingsPage({ context }) {
       ),
       tabs
     ),
+    h(GatewayLlmCard, { context }),
     view === "guided" ? h(GatewaySetupWizard, { context, onSwitchAdvanced: () => switchView("advanced") }) : h(React.Fragment, null,
       h(GatewayProviderPanel, { context }),
       h("div", { style: box }, h(GatewayCorePanel, { context, compact: false, hideProviderChain: true })),
