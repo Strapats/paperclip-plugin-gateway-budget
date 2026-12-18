@@ -1,0 +1,27 @@
+{
+  "name": "paperclip-plugin-gateway-budget",
+  "version": "0.1.0",
+  "description": "Paperclip dashboard widget for an OpenAI-fallback-gateway budget",
+  "type": "module",
+  "license": "MIT",
+  "paperclipPlugin": {
+    "manifest": "./lib/manifest.js",
+    "worker": "./lib/worker.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Strapats/paperclip-plugin-gateway-budget.git"
+  },
+  "homepage": "https://github.com/Strapats/paperclip-plugin-gateway-budget#readme",
+  "bugs": {
+    "url": "https://github.com/Strapats/paperclip-plugin-gateway-budget/issues"
+  },
+  "keywords": [
+    "paperclip",
+    "plugin",
+    "gateway",
+    "budget",
+    "dashboard",
+    "failover"
+  ]
+}
