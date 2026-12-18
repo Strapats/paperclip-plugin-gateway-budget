@@ -31,6 +31,24 @@ Also useful:
 
 - `GET /api/companies/<companyId>/agents` — current agent runtime configs and heartbeat caps.
 
+## Write gateway connection (no env/config file needed)
+
+```http
+POST /api/plugins/gateway-budget-dashboard/actions/saveGatewayConnection
+Content-Type: application/json
+
+{
+  "companyId": "<companyId>",
+  "params": {
+    "companyId": "<companyId>",
+    "gatewayUrl": "http://127.0.0.1:8787",
+    "gatewayToken": "<gateway bearer token>"
+  }
+}
+```
+
+Omitting `gatewayToken` keeps the existing saved token. Read current status with `POST /api/plugins/gateway-budget-dashboard/data/gatewayConnection`.
+
 ## Write settings
 
 Actions use the Paperclip bridge envelope: `{ "companyId": "...", "params": { ... } }`.

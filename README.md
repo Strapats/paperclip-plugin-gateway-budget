@@ -8,19 +8,15 @@ Adds a **Gateway Budget** dashboard widget to Paperclip for an `openai-fallback-
 
 ## Configuration
 
-The plugin worker reads the gateway URL and token from:
+No file editing is required. Open **Settings → System plugins → Gateway Budget & AI Status** in Paperclip and use the **Guided setup** wizard. The first step has **Gateway URL** and **Gateway token** fields; saving stores the connection in Paperclip plugin state for that company and the token is never exposed back to the browser.
 
-- environment: `GATEWAY_BUDGET_URL` (default `http://127.0.0.1:8787`) and `GATEWAY_TOKEN`
-- or config file: `~/.config/paperclip-gateway-budget.json` (or `GATEWAY_BUDGET_CONFIG` path)
+For automation, environment variables still override the UI configuration:
 
-```json
-{
-  "url": "http://127.0.0.1:8787",
-  "token": "your-gateway-token"
-}
-```
+- `GATEWAY_BUDGET_URL` (default `http://127.0.0.1:8787`)
+- `GATEWAY_TOKEN`
+- `GATEWAY_BUDGET_LOG` (optional)
 
-The config file should be mode `0600`.
+Legacy config-file fallback: `~/.config/paperclip-gateway-budget.json` (or `GATEWAY_BUDGET_CONFIG` path), mode `0600`.
 
 ## Install
 

@@ -873,6 +873,71 @@ function AgentCapsPanel({ companyId }) {
   );
 }
 
+function GatewayConnectionCard({ context }) {
+  const companyId = context?.companyId ?? null;
+  const { data, loading, error, refresh } = usePluginData("gatewayConnection", { companyId });
+  const saveConnection = usePluginAction("saveGatewayConnection");
+  const [url, setUrl] = useState("");
+  const [token, setToken] = useState("");
+  const [initialized, setInitialized] = useState(false);
+  const [status, setStatus] = useState(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (data && !initialized) {
+      setUrl(data.storedUrl || data.url || "http://127.0.0.1:8787");
+      setInitialized(true);
+    }
+  }, [data, initialized]);
+
+  async function onSave() {
+    setSaving(true);
+    setStatus("Saving connection…");
+    try {
+      await saveConnection({ companyId, gatewayUrl: url, gatewayToken: token || undefined });
+      setToken("");
+      setStatus("Connection saved");
+      if (typeof refresh === "function") refresh();
+      window.dispatchEvent(new Event("gateway-budget-refresh"));
+    } catch (err) {
+      setStatus(err?.message || "Could not save connection");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (loading && !data) return h("div", { style: { ...box, ...muted } }, "Loading gateway connection…");
+  if (error && !data) return h("div", { style: { ...box, borderColor: "var(--destructive, #b91c1c)", color: "var(--destructive, #b91c1c)" } }, "Gateway connection settings unavailable: " + (error.message || String(error)));
+
+  return h("div", { style: { ...box, display: "grid", gap: 10, background: "var(--card, transparent)" } },
+    h("div", { style: { display: "flex", justifyContent: "space-between", gap: 8, alignItems: "baseline", flexWrap: "wrap" } },
+      h("div", null,
+        h("strong", { style: { fontSize: 14 } }, "Gateway connection"),
+        h("div", { style: muted }, "Where this plugin finds your gateway and how it authenticates.")
+      ),
+      h("span", { style: { ...badge, color: data?.tokenConfigured ? "var(--green-11, #15803d)" : "var(--amber-11, #b45309)", borderColor: data?.tokenConfigured ? "var(--green-11, #15803d)" : "var(--amber-11, #b45309)" } },
+        data?.tokenConfigured ? "Token saved" : "No token yet")
+    ),
+    h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 } },
+      h("label", { style: { display: "grid", gap: 3, fontSize: 12 } },
+        "Gateway URL",
+        h("input", { type: "url", value: url, placeholder: "http://127.0.0.1:8787", onChange: (event) => { setUrl(event.target.value); setStatus(null); }, style: inputStyle })
+      ),
+      h("label", { style: { display: "grid", gap: 3, fontSize: 12 } },
+        "Gateway token",
+        h("input", { type: "password", value: token, placeholder: data?.tokenConfigured ? "Saved — leave blank to keep" : "Token from gateway.env", onChange: (event) => { setToken(event.target.value); setStatus(null); }, style: inputStyle, autoComplete: "new-password" })
+      )
+    ),
+    data?.unavailableReason && !data?.tokenConfigured ? h("div", { style: { ...muted, color: "var(--amber-11, #b45309)" } }, data.unavailableReason) : null,
+    h("div", { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } },
+      h("button", { type: "button", style: buttonStyle, disabled: saving || !String(url || "").trim(), onClick: onSave }, saving ? "Saving…" : "Save connection"),
+      h("button", { type: "button", style: smallButton, onClick: () => { refresh?.(); window.dispatchEvent(new Event("gateway-budget-refresh")); } }, "Test connection"),
+      h("span", { style: muted }, data?.usingFileConfig ? "No UI connection saved yet; currently using file/environment config." : "Saved in Paperclip plugin settings for this company."),
+      status ? h("span", { style: { ...muted, color: /fail|error|could not/i.test(status) ? "var(--destructive, #b91c1c)" : "var(--muted-foreground, #666)" } }, status) : null
+    )
+  );
+}
+
 function GatewaySetupWizard({ context, onSwitchAdvanced }) {
   const companyId = context?.companyId ?? null;
   const status = usePluginData("gatewayStatus", { companyId });
@@ -894,6 +959,12 @@ function GatewaySetupWizard({ context, onSwitchAdvanced }) {
   useEffect(() => {
     if (status.data?.budget?.limits && !budgetDraft) setBudgetDraft({ ...status.data.budget.limits });
   }, [status.data?.budget?.limits]);
+
+  useEffect(() => {
+    const handler = () => { status.refresh?.(); settingsQuery.refresh?.(); };
+    window.addEventListener("gateway-budget-refresh", handler);
+    return () => window.removeEventListener("gateway-budget-refresh", handler);
+  }, [status.refresh, settingsQuery.refresh]);
 
   const health = status.data?.health;
   const gatewayData = settingsQuery.data;
@@ -1028,11 +1099,12 @@ function GatewaySetupWizard({ context, onSwitchAdvanced }) {
       h("span", { style: muted }, current.hint)
     ),
     step === 0 ? h("div", { style: { display: "grid", gap: 10 } },
+      h(GatewayConnectionCard, { context }),
       status.loading && !status.data ? h("div", { style: muted }, "Checking gateway connection…") : null,
       status.error && !status.data ? h("div", { style: { ...box, borderColor: "var(--destructive, #b91c1c)", color: "var(--destructive, #b91c1c)", display: "grid", gap: 6 } },
         h("strong", null, "Could not reach the gateway"),
         h("span", { style: { fontSize: 12 } }, String(status.error.message || status.error)),
-        h("span", { style: { fontSize: 12 } }, "Ask an operator to confirm the gateway service is running and that this plugin has its gateway token configured.")
+        h("span", { style: { fontSize: 12 } }, "Confirm the gateway service is running and that the URL + token above are correct.")
       ) : null,
       status.data ? h(React.Fragment, null,
         h("div", { style: { ...box, borderColor: "var(--green-11, #15803d)", color: "var(--green-11, #15803d)", fontSize: 13 } }, "✓ Gateway is reachable"),
@@ -1302,6 +1374,7 @@ export function GatewaySettingsPage({ context }) {
     ),
     h(GatewayLlmCard, { context }),
     view === "guided" ? h(GatewaySetupWizard, { context, onSwitchAdvanced: () => switchView("advanced") }) : h(React.Fragment, null,
+      h(GatewayConnectionCard, { context }),
       h(GatewayProviderPanel, { context }),
       h("div", { style: box }, h(GatewayCorePanel, { context, compact: false, hideProviderChain: true })),
       h(PoolPanel, { companyId }),
