@@ -1,7 +1,7 @@
 {
   "name": "paperclip-plugin-gateway-budget",
-  "version": "0.1.0",
-  "description": "Paperclip dashboard widget for an OpenAI-fallback-gateway budget",
+  "version": "0.2.6",
+  "description": "Paperclip plugin for gateway status, failover chain, budget limits, and agent daily caps.",
   "type": "module",
   "license": "MIT",
   "paperclipPlugin": {
