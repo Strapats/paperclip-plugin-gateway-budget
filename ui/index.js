@@ -873,20 +873,336 @@ function AgentCapsPanel({ companyId }) {
   );
 }
 
+function GatewaySetupWizard({ context, onSwitchAdvanced }) {
+  const companyId = context?.companyId ?? null;
+  const status = usePluginData("gatewayStatus", { companyId });
+  const settingsQuery = usePluginData("gatewaySettings", { companyId });
+  const saveSettings = usePluginAction("saveGatewaySettings");
+  const saveBudget = usePluginAction("saveGatewayBudget");
+  const [step, setStep] = useState(0);
+  const [settingsDraft, setSettingsDraft] = useState(null);
+  const [budgetDraft, setBudgetDraft] = useState(null);
+  const [dragIndex, setDragIndex] = useState(null);
+  const [dragOverIndex, setDragOverIndex] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [statusMessage, setStatusMessage] = useState(null);
+  const [done, setDone] = useState(false);
+
+  useEffect(() => {
+    if (settingsQuery.data?.settings && !settingsDraft) setSettingsDraft(cleanSettingsDraft(settingsQuery.data.settings));
+  }, [settingsQuery.data?.settings]);
+  useEffect(() => {
+    if (status.data?.budget?.limits && !budgetDraft) setBudgetDraft({ ...status.data.budget.limits });
+  }, [status.data?.budget?.limits]);
+
+  const health = status.data?.health;
+  const gatewayData = settingsQuery.data;
+  const settings = settingsDraft || (gatewayData?.settings ? cleanSettingsDraft(gatewayData.settings) : null);
+  const limits = budgetDraft || status.data?.budget?.limits || null;
+
+  const STEPS = [
+    { title: "Check gateway", hint: "Confirm the gateway is running and reachable." },
+    { title: "Provider order", hint: "Choose which providers to try, and in what order." },
+    { title: "Spending safety limits", hint: "Set simple limits so the gateway stops before costs get out of hand." },
+    { title: "Retries & timeout", hint: "Choose how long to skip a failing provider and wait for responses." },
+    { title: "Per-agent limits (optional)", hint: "Optionally cap how much each agent can run or spend per day." },
+    { title: "Review & save", hint: "Check the summary and save everything at once." },
+  ];
+
+  function refreshAll() {
+    status.refresh?.();
+    settingsQuery.refresh?.();
+    window.dispatchEvent(new Event("gateway-budget-refresh"));
+  }
+
+  function updateSettings(patch) {
+    setStatusMessage(null);
+    setSettingsDraft((prev) => ({ ...(prev || settings), ...patch }));
+  }
+
+  function updateBudget(key, value) {
+    setStatusMessage(null);
+    setBudgetDraft((prev) => ({ ...(prev || limits), [key]: Number(value) }));
+  }
+
+  function setRecommendedBudget() {
+    setStatusMessage(null);
+    setBudgetDraft({
+      dailyRequests: 750,
+      monthlyRequests: 10000,
+      dailyTokens: 15000000,
+      monthlyTokens: 150000000,
+      openrouterDailyUsd: 2,
+      openrouterMonthlyUsd: 15,
+    });
+  }
+
+  function setRecommendedRetries() {
+    setStatusMessage(null);
+    setSettingsDraft((prev) => ({
+      ...(prev || settings),
+      cooldownSeconds: { rateLimit: 60, authError: 300, serverError: 15, networkError: 15 },
+      upstreamTimeoutMs: 180000,
+    }));
+  }
+
+  function reorderProvider(fromIndex, toIndex) {
+    if (!settings || !Number.isInteger(fromIndex) || fromIndex < 0 || toIndex < 0 || fromIndex >= settings.providerOrder.length || toIndex >= settings.providerOrder.length || fromIndex === toIndex) return;
+    const order = [...settings.providerOrder];
+    const [item] = order.splice(fromIndex, 1);
+    order.splice(toIndex, 0, item);
+    updateSettings({ providerOrder: order });
+  }
+
+  function moveProvider(index, direction) {
+    reorderProvider(index, index + direction);
+  }
+
+  function toggleProvider(name, enabled) {
+    if (!settings) return;
+    const disabled = new Set(settings.disabledProviders || []);
+    if (enabled) disabled.delete(name); else disabled.add(name);
+    updateSettings({ disabledProviders: [...disabled] });
+  }
+
+  function next() {
+    setStatusMessage(null);
+    if (step === 1 && !settings) {
+      setStatusMessage("Gateway settings are still loading. Wait a moment and try again.");
+      return;
+    }
+    setStep((value) => Math.min(STEPS.length - 1, value + 1));
+  }
+
+  async function finish() {
+    if (!settings || !limits) {
+      setStatusMessage("Settings are still loading. Wait a moment and try again.");
+      return;
+    }
+    setSaving(true);
+    setStatusMessage("Saving your setup…");
+    try {
+      await saveSettings({ settings: cleanSettingsDraft(settings) });
+      await saveBudget({ limits });
+      refreshAll();
+      setDone(true);
+      setStatusMessage(null);
+    } catch (err) {
+      setStatusMessage(err?.message || "Save failed");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (done) {
+    return h("div", { style: { ...box, display: "grid", gap: 12, background: "var(--card, transparent)" } },
+      h("div", { style: { display: "grid", gap: 4 } },
+        h("strong", { style: { fontSize: 16, color: "var(--green-11, #15803d)" } }, "✓ Gateway setup saved"),
+        h("span", { style: muted }, "The gateway will use these provider, budget and retry settings from now on.")
+      ),
+      h("div", { style: { ...box, display: "grid", gap: 6, background: "var(--background, transparent)" } },
+        h("div", null, h("strong", null, "Provider order"), `: ${(settings?.providerOrder || []).map((name, index) => `${index + 1}. ${PROVIDER_LABELS[name] || name}${(settings?.disabledProviders || []).includes(name) ? " (disabled)" : ""}`).join(" → ")}`),
+        h("div", null, h("strong", null, "Today's limits"), `: ${limits?.dailyRequests} requests, ${fmtNumber(limits?.dailyTokens)} tokens`),
+        h("div", null, h("strong", null, "Monthly limits"), `: ${limits?.monthlyRequests} requests, ${fmtNumber(limits?.monthlyTokens)} tokens`),
+        h("div", null, h("strong", null, "Timeout"), `: ${Math.round(Number(settings?.upstreamTimeoutMs || 180000) / 1000)} seconds · rate-limit cooldown ${settings?.cooldownSeconds?.rateLimit ?? 60}s`)
+      ),
+      h("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" } },
+        h("button", { type: "button", style: buttonStyle, onClick: onSwitchAdvanced }, "Open advanced settings"),
+        h("button", { type: "button", style: buttonStyle, onClick: () => { setDone(false); setStep(0); setStatusMessage(null); } }, "Run wizard again")
+      )
+    );
+  }
+
+  const current = STEPS[step];
+  const providerInfo = new Map((gatewayData?.providers || []).map((provider) => [provider.name, provider]));
+
+  return h("div", { style: { ...box, display: "grid", gap: 14, background: "var(--card, transparent)" } },
+    h("div", { style: { display: "grid", gap: 6 } },
+      h("div", { style: { display: "flex", justifyContent: "space-between", gap: 8, alignItems: "baseline", flexWrap: "wrap" } },
+        h("strong", { style: { fontSize: 15 } }, `Setup wizard · ${current.title}`),
+        h("span", { style: muted }, `Step ${step + 1} of ${STEPS.length}`)
+      ),
+      h("div", { style: { display: "flex", gap: 4 } },
+        ...STEPS.map((item, index) => h("div", { key: item.title, style: { flex: 1, height: 4, borderRadius: 999, background: index <= step ? "var(--foreground, #333)" : "var(--border, #e4e4e7)" }, title: item.title }))
+      ),
+      h("span", { style: muted }, current.hint)
+    ),
+    step === 0 ? h("div", { style: { display: "grid", gap: 10 } },
+      status.loading && !status.data ? h("div", { style: muted }, "Checking gateway connection…") : null,
+      status.error && !status.data ? h("div", { style: { ...box, borderColor: "var(--destructive, #b91c1c)", color: "var(--destructive, #b91c1c)", display: "grid", gap: 6 } },
+        h("strong", null, "Could not reach the gateway"),
+        h("span", { style: { fontSize: 12 } }, String(status.error.message || status.error)),
+        h("span", { style: { fontSize: 12 } }, "Ask an operator to confirm the gateway service is running and that this plugin has its gateway token configured.")
+      ) : null,
+      status.data ? h(React.Fragment, null,
+        h("div", { style: { ...box, borderColor: "var(--green-11, #15803d)", color: "var(--green-11, #15803d)", fontSize: 13 } }, "✓ Gateway is reachable"),
+        h("div", { style: { display: "flex", flexWrap: "wrap", gap: 8 } },
+          ...(health?.providers || []).map((provider, index) => {
+            const state = providerState(provider);
+            return h("div", { key: provider.name, style: { ...box, padding: "8px 10px", borderColor: state.border, background: "var(--background, transparent)" } },
+              h("strong", null, `${index + 1}. ${PROVIDER_LABELS[provider.name] || provider.name}`),
+              h("div", { style: { color: state.color, fontSize: 12 } }, state.label)
+            );
+          })
+        ),
+        h("div", { style: { ...muted } },
+          status.data.lastError ? `Last error: ${eventSummary(status.data.lastError)}` : "No recent provider errors."
+        )
+      ) : null,
+      h("div", null, h("button", { type: "button", style: smallButton, onClick: () => { status.refresh?.(); settingsQuery.refresh?.(); } }, "Check again"))
+    ) : null,
+    step === 1 ? h("div", { style: { display: "grid", gap: 10 } },
+      !settings ? h("div", { style: muted }, "Loading gateway settings…") : h(React.Fragment, null,
+        h("div", { style: muted }, "The gateway tries enabled providers from top to bottom. Drag ☰ or use arrows to change the order."),
+        ...(settings.providerOrder || []).map((name, index) => {
+          const info = providerInfo.get(name) || { name, configured: false, enabled: true, cooldownUntil: null };
+          const enabled = !(settings.disabledProviders || []).includes(name);
+          const state = providerState({ ...info, enabled });
+          const isDragging = dragIndex === index;
+          const isDropTarget = dragOverIndex === index && dragIndex !== null && dragIndex !== index;
+          return h("div", {
+            key: name,
+            onDragOver: (event) => { event.preventDefault(); if (dragOverIndex !== index) setDragOverIndex(index); },
+            onDrop: (event) => { event.preventDefault(); reorderProvider(dragIndex, index); setDragIndex(null); setDragOverIndex(null); },
+            style: { ...box, display: "grid", gap: 6, background: "var(--background, transparent)", borderColor: isDropTarget ? "var(--foreground, #333)" : "var(--border, #e4e4e7)", opacity: isDragging ? 0.45 : 1 },
+          },
+            h("div", { style: { display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center", flexWrap: "wrap" } },
+              h("div", { style: { display: "flex", gap: 8, alignItems: "center", minWidth: 0 } },
+                h("span", {
+                  draggable: true, title: "Drag to reorder provider", "aria-label": `Drag to reorder ${PROVIDER_LABELS[name] || name}`,
+                  onDragStart: (event) => { setDragIndex(index); setDragOverIndex(index); event.dataTransfer.effectAllowed = "move"; try { event.dataTransfer.setData("text/plain", String(index)); } catch {} },
+                  onDragEnd: () => { setDragIndex(null); setDragOverIndex(null); },
+                  style: { cursor: "grab", userSelect: "none", padding: "2px 6px", border: "1px solid var(--border, #e4e4e7)", borderRadius: 4, color: "var(--muted-foreground, #666)" },
+                }, "☰"),
+                h("span", { style: badge }, `Priority ${index + 1}`),
+                h("strong", null, PROVIDER_LABELS[name] || name),
+                h("span", { style: { ...badge, color: state.color, borderColor: state.border } }, state.label)
+              ),
+              h("div", { style: { display: "flex", gap: 6, alignItems: "center" } },
+                h("button", { type: "button", style: smallButton, disabled: index === 0, onClick: () => moveProvider(index, -1) }, "↑"),
+                h("button", { type: "button", style: smallButton, disabled: index === settings.providerOrder.length - 1, onClick: () => moveProvider(index, 1) }, "↓"),
+                h("label", { style: { display: "inline-flex", gap: 6, alignItems: "center", fontSize: 12, cursor: "pointer" } },
+                  h("input", { type: "checkbox", checked: enabled, onChange: (event) => toggleProvider(name, event.target.checked) }),
+                  "Use this provider"
+                )
+              )
+            ),
+            h("div", { style: muted }, info.configured ? `API key configured${info.apiKeyEnv ? ` (${info.apiKeyEnv})` : ""}` : `Missing API key${info.apiKeyEnv ? ` (${info.apiKeyEnv})` : ""} — skipped until configured`)
+          );
+        })
+      )
+    ) : null,
+    step === 2 ? h("div", { style: { display: "grid", gap: 12 } },
+      !limits ? h("div", { style: muted }, "Loading current limits…") : h(React.Fragment, null,
+        h("div", { style: muted }, "The gateway stops before exceeding these limits. You can change them later."),
+        h("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" } },
+          h("button", { type: "button", style: smallButton, onClick: setRecommendedBudget }, "Use recommended limits")
+        ),
+        ...[
+          ["Requests per day", "dailyRequests", "How many gateway requests are allowed each day."],
+          ["Requests per month", "monthlyRequests", "How many gateway requests are allowed each month."],
+          ["Tokens per day", "dailyTokens", "Total prompt+reply tokens allowed each day."],
+          ["Tokens per month", "monthlyTokens", "Total prompt+reply tokens allowed each month."],
+          ["OpenRouter daily spend (USD)", "openrouterDailyUsd", "Estimated OpenRouter spend allowed per day."],
+          ["OpenRouter monthly spend (USD)", "openrouterMonthlyUsd", "Estimated OpenRouter spend allowed per month."],
+        ].map(([label, key, hint]) =>
+          h("label", { key, style: { ...box, display: "grid", gap: 4, fontSize: 12, background: "var(--background, transparent)" } },
+            h("strong", null, label),
+            h("input", { type: "number", min: 0, value: limits[key] ?? "", onChange: (event) => updateBudget(key, event.target.value), style: inputStyle }),
+            h("span", { style: muted }, hint)
+          )
+        )
+      )
+    ) : null,
+    step === 3 ? h("div", { style: { display: "grid", gap: 12 } },
+      !settings ? h("div", { style: muted }, "Loading settings…") : h(React.Fragment, null,
+        h("div", { style: muted }, "How long the gateway should ignore a provider after an error."),
+        h("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" } },
+          h("button", { type: "button", style: smallButton, onClick: setRecommendedRetries }, "Use recommended defaults")
+        ),
+        h("label", { style: { ...box, display: "grid", gap: 4, fontSize: 12, background: "var(--background, transparent)" } },
+          h("strong", null, "Wait for a provider response (seconds)"),
+          h("input", { type: "number", min: 1, max: 600, value: Math.max(1, Math.round(Number(settings.upstreamTimeoutMs || 180000) / 1000)), onChange: (event) => updateSettings({ upstreamTimeoutMs: Math.max(1000, Number(event.target.value) * 1000) }), style: inputStyle }),
+          h("span", { style: muted }, "If a provider takes longer than this, try the next provider.")
+        ),
+        ...[
+          ["rateLimit", "Skip after rate-limit / quota error", "Used for 429 or 402 responses, unless the provider tells us a longer wait."],
+          ["authError", "Skip after login / key error", "Used for 401 or 403 responses."],
+          ["serverError", "Skip after provider server error", "Used for 500+ responses."],
+          ["networkError", "Skip after connection problem", "Used when the network times out or fails."],
+        ].map(([key, label, hint]) =>
+          h("label", { key, style: { ...box, display: "grid", gap: 4, fontSize: 12, background: "var(--background, transparent)" } },
+            h("strong", null, `${label} (seconds)`),
+            h("input", { type: "number", min: 0, max: 86400, value: settings.cooldownSeconds?.[key] ?? "", onChange: (event) => updateSettings({ cooldownSeconds: { ...settings.cooldownSeconds, [key]: Number(event.target.value) } }), style: inputStyle }),
+            h("span", { style: muted }, hint)
+          )
+        )
+      )
+    ) : null,
+    step === 4 ? h("div", { style: { display: "grid", gap: 10 } },
+      h("div", { style: { ...box, ...muted, background: "var(--background, transparent)" } }, "This step is optional. You can leave agent limits unchanged and set them later in the advanced view."),
+      companyId ? h(AgentCapsPanel, { companyId }) : null
+    ) : null,
+    step === 5 ? h("div", { style: { display: "grid", gap: 10 } },
+      !settings || !limits ? h("div", { style: muted }, "Loading summary…") : h(React.Fragment, null,
+        h("div", { style: { ...box, display: "grid", gap: 6, background: "var(--background, transparent)" } },
+          h("div", null, h("strong", null, "Providers"), `: ${(settings.providerOrder || []).map((name, index) => `${index + 1}. ${PROVIDER_LABELS[name] || name}${(settings.disabledProviders || []).includes(name) ? " (disabled)" : ""}`).join(" → ")}`),
+          h("div", null, h("strong", null, "Daily limits"), `: ${limits.dailyRequests} requests, ${fmtNumber(limits.dailyTokens)} tokens`),
+          h("div", null, h("strong", null, "Monthly limits"), `: ${limits.monthlyRequests} requests, ${fmtNumber(limits.monthlyTokens)} tokens`),
+          h("div", null, h("strong", null, "OpenRouter spend"), `: $${limits.openrouterDailyUsd}/day, $${limits.openrouterMonthlyUsd}/month`),
+          h("div", null, h("strong", null, "Retries"), `: timeout ${Math.round(Number(settings.upstreamTimeoutMs || 180000) / 1000)}s · rate limit skip ${settings.cooldownSeconds?.rateLimit ?? 60}s · auth skip ${settings.cooldownSeconds?.authError ?? 300}s`),
+          h("div", null, h("strong", null, "Advanced"), ": custom providers and model mapping rules are preserved.")
+        )
+      ),
+      statusMessage ? h("div", { role: "status", style: { ...muted, color: /fail|error/i.test(statusMessage) ? "var(--destructive, #b91c1c)" : "var(--muted-foreground, #666)" } }, statusMessage) : null
+    ) : null,
+    statusMessage && step !== 5 ? h("div", { role: "status", style: { ...muted, color: /fail|error/i.test(statusMessage) ? "var(--destructive, #b91c1c)" : "var(--muted-foreground, #666)" } }, statusMessage) : null,
+    h("div", { style: { display: "flex", gap: 8, justifyContent: "space-between", flexWrap: "wrap", marginTop: 4 } },
+      h("div", { style: { display: "flex", gap: 8 } },
+        step > 0 ? h("button", { type: "button", style: buttonStyle, disabled: saving, onClick: () => setStep((value) => value - 1) }, "Back") : null,
+        step < STEPS.length - 1
+          ? h("button", { type: "button", style: buttonStyle, onClick: next }, "Next")
+          : h("button", { type: "button", style: buttonStyle, disabled: saving, onClick: finish }, saving ? "Saving…" : "Save setup")
+      ),
+      h("button", { type: "button", style: smallButton, onClick: onSwitchAdvanced }, "Skip wizard — advanced settings")
+    )
+  );
+}
+
 export function GatewayBudgetWidget({ context }) {
   return h(GatewayCorePanel, { context, compact: true });
 }
 
 export function GatewaySettingsPage({ context }) {
   const companyId = context?.companyId ?? null;
+  const [view, setView] = useState(() => {
+    try { return localStorage.getItem("paperclip.gateway.view") || "guided"; }
+    catch { return "guided"; }
+  });
+
+  function switchView(next) {
+    setView(next);
+    try { localStorage.setItem("paperclip.gateway.view", next); } catch {}
+  }
+
+  const tabs = h("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" } },
+    h("button", { type: "button", style: { ...buttonStyle, fontWeight: view === "guided" ? 700 : 400, borderColor: view === "guided" ? "var(--foreground, #333)" : "var(--border, #888)" }, onClick: () => switchView("guided") }, "Guided setup"),
+    h("button", { type: "button", style: { ...buttonStyle, fontWeight: view === "advanced" ? 700 : 400, borderColor: view === "advanced" ? "var(--foreground, #333)" : "var(--border, #888)" }, onClick: () => switchView("advanced") }, "Advanced settings")
+  );
+
   return h("div", { style: { display: "grid", gap: 16, colorScheme: "inherit", color: "var(--foreground, inherit)" } },
-    h("div", { style: { display: "grid", gap: 4 } },
-      h("h2", { style: { margin: 0, fontSize: 16 } }, "Gateway & AI failover"),
-      h("span", { style: muted }, "Provider chain, gateway budgets, connection pools, recent failures, and agent daily caps.")
+    h("div", { style: { display: "flex", justifyContent: "space-between", gap: 12, alignItems: "flex-start", flexWrap: "wrap" } },
+      h("div", { style: { display: "grid", gap: 4 } },
+        h("h2", { style: { margin: 0, fontSize: 16 } }, "Gateway & AI failover"),
+        h("span", { style: muted }, view === "guided" ? "A short guided setup for provider order, spending limits, retries, and agent caps." : "Provider chain, gateway budgets, connection pools, recent failures, and agent daily caps.")
+      ),
+      tabs
     ),
-    h(GatewayProviderPanel, { context }),
-    h("div", { style: box }, h(GatewayCorePanel, { context, compact: false, hideProviderChain: true })),
-    h(PoolPanel, { companyId }),
-    h(AgentCapsPanel, { companyId })
+    view === "guided" ? h(GatewaySetupWizard, { context, onSwitchAdvanced: () => switchView("advanced") }) : h(React.Fragment, null,
+      h(GatewayProviderPanel, { context }),
+      h("div", { style: box }, h(GatewayCorePanel, { context, compact: false, hideProviderChain: true })),
+      h(PoolPanel, { companyId }),
+      h(AgentCapsPanel, { companyId })
+    )
   );
 }
